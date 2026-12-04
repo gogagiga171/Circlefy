@@ -5,9 +5,9 @@ from time import time
 import random
 import json
 import sys
-from threading import Thread
 import pygame as pg
 from os.path import isfile
+import multiprocessing as mp
 
 
 class Settings:
@@ -73,21 +73,21 @@ def load_unfinished_circles(path):
 def make_canvas(width, height, color):
     return np.full((height, width, 3), color, dtype=np.uint8)
 
-def pick_best_canvas(image: ImageInfo, command_queue: list):
+def pick_best_canvas(image: ImageInfo, command_queue: mp.Queue):
     colors, counts = np.unique(image.image.reshape(-1, 3), axis=0, return_counts=True)
     color = colors[np.argmax(counts)]
-    command_queue.append(("set_canvas", (int(color[0]), int(color[1]), int(color[2]))))
+    command_queue.put(("set_canvas", (int(color[0]), int(color[1]), int(color[2]))))
     canvas = make_canvas(image.width, image.height, color)
     se = calculate_se(image.image, canvas)
     return canvas, se, color
 
-def apply_circles(circles: list[Circle], canvas: np.array):
+def apply_circles(circles: list[Circle], canvas):
     image_width_circles = canvas.copy()
     for circle in circles:
         cv2.circle(image_width_circles, (circle.x, circle.y), circle.r, (int(circle.red), int(circle.green), int(circle.blue)), -1)
     return image_width_circles
 
-def get_generation_of_circles(image: ImageInfo, s: Settings, command_queue: list):
+def get_generation_of_circles(image: ImageInfo, s: Settings, command_queue: mp.Queue):
     circles = []
 
     for i in range(s.circles_in_first_generation):
@@ -103,16 +103,16 @@ def get_generation_of_circles(image: ImageInfo, s: Settings, command_queue: list
 
         circle = Circle(x, y, color[0], color[1], color[2], random.randint(s.min_radius, s.max_radius))
         circles.append(circle)
-        command_queue.append(("add_ghost_circle", circle))
+        command_queue.put(("add_ghost_circle", circle))
 
     return circles
 
 def limit_value(value, a, i):
     return max(min(value, a), i)
 
-def breed_generation_from_circle(image: ImageInfo, s: Settings, parent: Circle, command_queue: list):
+def breed_generation_from_circle(image: ImageInfo, s: Settings, parent: Circle, command_queue: mp.Queue):
     circles = [parent]
-    command_queue.append(("add_ghost_circle", parent))
+    command_queue.put(("add_ghost_circle", parent))
 
     for i in range(s.circles_in_generations - 1):
         circle = Circle(
@@ -124,16 +124,16 @@ def breed_generation_from_circle(image: ImageInfo, s: Settings, parent: Circle, 
             limit_value(parent.r + random.randint(int(-s.max_radius * s.heat), int(s.max_radius * s.heat)), s.max_radius, s.min_radius),
         )
         circles.append(circle)
-        command_queue.append(("add_ghost_circle", circle))
+        command_queue.put(("add_ghost_circle", circle))
 
     return circles
 
-def calculate_se(image: np.array, canvas: np.array):
+def calculate_se(image, canvas):
     diff = image.astype(np.int64) - canvas.astype(np.int64)
     se = np.sum(diff ** 2)
     return se
 
-def calculate_gain(image: np.array, canvas: np.array, circle):
+def calculate_gain(image, canvas, circle):
     height = len(image)
     width = len(image[0])
     x = circle.x - max(circle.x - circle.r, 0)
@@ -152,21 +152,21 @@ def calculate_gain(image: np.array, canvas: np.array, circle):
     new_se = calculate_se(image_crop, new_canvas_crop)
     return start_se - new_se
 
-def find_best_circle(image: ImageInfo, canvas: np.array, circles: list[Circle], command_queue: list):
+def find_best_circle(image: ImageInfo, canvas, circles: list[Circle], command_queue: mp.Queue):
     canvas_with_circles = apply_circles(image.circles, canvas)
     max_gain = calculate_gain(image.image, canvas_with_circles, circles[0])
     max_circle = circles[0]
-    command_queue.append(("add_circle", max_circle))
-    command_queue.append(("pop_ghost_circle",))
+    command_queue.put(("add_circle", max_circle))
+    command_queue.put(("pop_ghost_circle", None))
 
     for i in range(1, len(circles)):
         gain = calculate_gain(image.image, canvas_with_circles, circles[i])
         if gain > max_gain:
             max_circle = circles[i]
             max_gain = gain
-            command_queue.append(("pop_circles", 1))
-            command_queue.append(("add_circle", max_circle))
-        command_queue.append(("pop_ghost_circle",))
+            command_queue.put(("pop_circles", 1))
+            command_queue.put(("add_circle", max_circle))
+        command_queue.put(("pop_ghost_circle", None))
 
     se = calculate_se(image.image, apply_circles([max_circle], canvas_with_circles))
     return max_circle, se
@@ -194,19 +194,23 @@ def save_json(circles: list[Circle], canvas_color, path):
     json.dump(js, open(path, "w"), default=_to_json_safe)
 
 def circlify_image(s: Settings):
-    command_queue = []
+    command_queue = mp.Queue()
     global_time_start = time()
     image = ImageInfo(load_image(s.source_path))
     canvas_color, circles = load_unfinished_circles(s.json_output_path)
-    Thread(target=pygame_loop, kwargs={"command_queue": command_queue, "image": image}).start()
+    c_process = mp.Process(target=circlify_process, args=(s, image, canvas_color, circles, command_queue, global_time_start))
+    c_process.start()
     print(f"{s.source_path}: {image.width}px / {image.height}px\n")
+    pygame_loop(command_queue, image, c_process)
+
+def circlify_process(s: Settings, image: ImageInfo, canvas_color, circles, command_queue: mp.Queue, global_time_start):
     if canvas_color:
         start_i = len(circles)
         canvas = make_canvas(image.width, image.height, canvas_color)
-        command_queue.append(("set_canvas", canvas_color))
+        command_queue.put(("set_canvas", canvas_color))
         image.circles = circles
         for circle in circles:
-            command_queue.append(("add_circle", circle))
+            command_queue.put(("add_circle", circle))
         last_se = calculate_se(image.image, apply_circles(circles, canvas))
     else:
         start_i = 0
@@ -221,7 +225,7 @@ def circlify_image(s: Settings):
             circle, se = find_best_circle(image, canvas, circles, command_queue)
 
             for j in range(s.generations_count):
-                command_queue.append(("pop_circles", 1))
+                command_queue.put(("pop_circles", 1))
                 circles = breed_generation_from_circle(image, s, circle, command_queue)
                 circle, se = find_best_circle(image, canvas, circles, command_queue)
                 sys.stdout.write("\revolving... {0}/{1}".format(j+1, s.generations_count))
@@ -250,7 +254,7 @@ def draw_alpha_circle(surface, color_rgba, center, radius):
     pg.draw.circle(circle_surf, color_rgba, (r, r), r)
     surface.blit(circle_surf, (int(center[0]) - r, int(center[1]) - r))
 
-def pygame_loop(command_queue: list, image: ImageInfo):
+def pygame_loop(command_queue: mp.Queue, image: ImageInfo, p: mp.Process):
     pg.init()
     screen = pg.display.set_mode((image.width*2, image.height))
     ghost_circles = []
@@ -266,20 +270,22 @@ def pygame_loop(command_queue: list, image: ImageInfo):
         for event in pg.event.get():
             pass
 
-        while len(command_queue) != 0:
-            command = command_queue[0]
-            command_queue.pop(0)
-            if command[0] == "set_canvas":
-                canvas_color = command[1]
-            elif command[0] == "add_circle":
-                circles.append(command[1])
-            elif command[0] == "pop_circles":
-                circles = circles[:-command[1]]
-            elif command[0] == "add_ghost_circle":
-                ghost_circles.append(command[1])
-            elif command[0] == "pop_ghost_circle":
+        while not command_queue.empty():
+            cmd, data = command_queue.get()
+            if cmd == "stop":
+                p.join()
+                exit()
+            if cmd == "set_canvas":
+                canvas_color = data
+            elif cmd == "add_circle":
+                circles.append(data)
+            elif cmd == "pop_circles":
+                circles = circles[:-data]
+            elif cmd == "add_ghost_circle":
+                ghost_circles.append(data)
+            elif cmd == "pop_ghost_circle":
                 ghost_circles = ghost_circles[1:]
-            elif command[0] == "fullstop":
+            elif cmd == "fullstop":
                 running = False
 
         screen.fill(canvas_color)
@@ -294,4 +300,5 @@ def pygame_loop(command_queue: list, image: ImageInfo):
         screen.blit(image_surface, (0, 0))
         pg.display.flip()
 
-circlify_image(Settings())
+if __name__ == "__main__":
+    circlify_image(Settings())
