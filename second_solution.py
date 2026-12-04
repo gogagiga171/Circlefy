@@ -287,6 +287,10 @@ def pygame_loop(command_queue: list, image: ImageInfo):
             pg.draw.circle(screen, (int(circle.red), int(circle.green), int(circle.blue)), (circle.x+image.width, circle.y), circle.r)
         for circle in ghost_circles:
             draw_alpha_circle(screen, (int(circle.red), int(circle.green), int(circle.blue), ghost_alpha), (circle.x+image.width, circle.y), circle.r)
+        if len(ghost_circles) != 0:
+            pg.draw.circle(screen, (0, 0, 255), (ghost_circles[0].x+image.width, ghost_circles[0].y), ghost_circles[0].r, 3)
+        elif len(circles) != 0:
+            pg.draw.circle(screen, (0, 0, 255), (circles[-1].x+image.width, circles[-1].y), circles[-1].r, 3)
         screen.blit(image_surface, (0, 0))
         pg.display.flip()
 
