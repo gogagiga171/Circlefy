@@ -91,8 +91,8 @@ def get_generation_of_circles(image: ImageInfo, s: Settings, command_queue: list
     circles = []
 
     for i in range(s.circles_in_first_generation):
-        x = random.randint(0, image.width)
-        y = random.randint(0, image.height)
+        x = random.randint(0, image.width-1)
+        y = random.randint(0, image.height-1)
 
         crop = image.image[
                max(y - s.max_radius, 0): min(y + s.max_radius, image.height),
