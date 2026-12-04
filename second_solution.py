@@ -133,22 +133,41 @@ def calculate_se(image: np.array, canvas: np.array):
     se = np.sum(diff ** 2)
     return se
 
+def calculate_gain(image: np.array, canvas: np.array, circle):
+    height = len(image)
+    width = len(image[0])
+    image_crop = image[
+        max(circle.y - circle.r, 0): min(circle.y + circle.r, height),
+        max(circle.x - circle.r, 0): min(circle.x + circle.r, width)
+        ]
+    canvas_crop = canvas[
+        max(circle.y - circle.r, 0): min(circle.y + circle.r, height),
+        max(circle.x - circle.r, 0): min(circle.x + circle.r, width)
+        ]
+    start_se = calculate_se(image_crop, canvas_crop)
+    new_canvas_crop = canvas_crop.copy()
+    cv2.circle(new_canvas_crop, (circle.r, circle.r), circle.r, (int(circle.red), int(circle.green), int(circle.blue)), -1)
+    new_se = calculate_se(image_crop, new_canvas_crop)
+    return start_se - new_se
+
 def find_best_circle(image: ImageInfo, canvas: np.array, circles: list[Circle], command_queue: list):
-    min_se = calculate_se(image.image, apply_circles(image.circles + [circles[0]], canvas))
-    min_circle = circles[0]
-    command_queue.append(("add_circle", min_circle))
+    canvas_with_circles = apply_circles(image.circles, canvas)
+    max_gain = calculate_gain(image.image, canvas_with_circles, circles[0])
+    max_circle = circles[0]
+    command_queue.append(("add_circle", max_circle))
     command_queue.append(("pop_ghost_circle",))
 
     for i in range(1, len(circles)):
-        se = calculate_se(image.image, apply_circles(image.circles + [circles[i]], canvas))
-        if se < min_se:
-            min_circle = circles[i]
-            min_se = se
+        gain = calculate_gain(image.image, canvas_with_circles, circles[i])
+        if gain > max_gain:
+            max_circle = circles[i]
+            max_gain = gain
             command_queue.append(("pop_circles", 1))
-            command_queue.append(("add_circle", min_circle))
+            command_queue.append(("add_circle", max_circle))
         command_queue.append(("pop_ghost_circle",))
 
-    return min_circle, min_se
+    se = calculate_se(image.image, apply_circles([max_circle], canvas_with_circles))
+    return max_circle, se
 
 def save_image(image, path:str):
     Image.fromarray(image).save(path)
