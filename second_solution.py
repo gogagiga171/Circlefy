@@ -121,7 +121,7 @@ def breed_generation_from_circle(image: ImageInfo, s: Settings, parent: Circle, 
             limit_value(int(parent.red) + random.randint(int(-255 * s.heat), int(255 * s.heat)), 255, 0),
             limit_value(int(parent.green) + random.randint(int(-255 * s.heat), int(255 * s.heat)), 255, 0),
             limit_value(int(parent.blue) + random.randint(int(-255 * s.heat), int(255 * s.heat)), 255, 0),
-            limit_value(parent.r + random.randint(int(-s.max_radius * s.heat), int(s.min_radius * s.heat)), s.max_radius, s.min_radius),
+            limit_value(parent.r + random.randint(int(-s.max_radius * s.heat), int(s.max_radius * s.heat)), s.max_radius, s.min_radius),
         )
         circles.append(circle)
         command_queue.append(("add_ghost_circle", circle))
@@ -136,6 +136,8 @@ def calculate_se(image: np.array, canvas: np.array):
 def calculate_gain(image: np.array, canvas: np.array, circle):
     height = len(image)
     width = len(image[0])
+    x = circle.x - max(circle.x - circle.r, 0)
+    y = circle.y - max(circle.y - circle.r, 0)
     image_crop = image[
         max(circle.y - circle.r, 0): min(circle.y + circle.r, height),
         max(circle.x - circle.r, 0): min(circle.x + circle.r, width)
@@ -146,7 +148,7 @@ def calculate_gain(image: np.array, canvas: np.array, circle):
         ]
     start_se = calculate_se(image_crop, canvas_crop)
     new_canvas_crop = canvas_crop.copy()
-    cv2.circle(new_canvas_crop, (circle.r, circle.r), circle.r, (int(circle.red), int(circle.green), int(circle.blue)), -1)
+    cv2.circle(new_canvas_crop, (x, y), circle.r, (int(circle.red), int(circle.green), int(circle.blue)), -1)
     new_se = calculate_se(image_crop, new_canvas_crop)
     return start_se - new_se
 
