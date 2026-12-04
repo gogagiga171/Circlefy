@@ -7,11 +7,12 @@ import json
 import sys
 from threading import Thread
 import pygame as pg
+from os.path import isfile
 
 
 class Settings:
-    source_path = "image.jpg"
-    output_path = "output2.jpg"
+    source_path = "нерджи.png"
+    output_path = "output2.png"
     json_output_path = "output2.json"
 
     min_radius = 1
@@ -58,6 +59,17 @@ def load_image(path: str):
     image = np.array(Image.open(path))
     return image
 
+def load_unfinished_circles(path):
+    if isfile(path):
+        circles = []
+        js = json.load(open(path, "r"))
+        bg_color = js[0]
+        for circle in js[1:]:
+            circles.append(Circle(circle["pos"][0], circle["pos"][1], circle["color"][0], circle["color"][1], circle["color"][2], circle["radius"]))
+        return bg_color, circles
+    return False, []
+
+
 def make_canvas(width, height, color):
     return np.full((height, width, 3), color, dtype=np.uint8)
 
@@ -67,7 +79,7 @@ def pick_best_canvas(image: ImageInfo, command_queue: list):
     command_queue.append(("set_canvas", (int(color[0]), int(color[1]), int(color[2]))))
     canvas = make_canvas(image.width, image.height, color)
     se = calculate_se(image.image, canvas)
-    return canvas, se
+    return canvas, se, color
 
 def apply_circles(circles: list[Circle], canvas: np.array):
     image_width_circles = canvas.copy()
@@ -150,8 +162,8 @@ def _to_json_safe(obj):
     return obj.tolist()
   raise TypeError(f'Object of type {type(obj).__name__} is not JSON serializable')
 
-def save_json(circles: list[Circle], path):
-    js = []
+def save_json(circles: list[Circle], canvas_color, path):
+    js = [canvas_color]
     for circle in circles:
         js.append({
             "pos": (circle.x, circle.y),
@@ -164,14 +176,24 @@ def circlify_image(s: Settings):
     command_queue = []
     global_time_start = time()
     image = ImageInfo(load_image(s.source_path))
+    canvas_color, circles = load_unfinished_circles(s.json_output_path)
     Thread(target=pygame_loop, kwargs={"command_queue": command_queue, "image": image}).start()
     print(f"{s.source_path}: {image.width}px / {image.height}px\n")
+    if canvas_color:
+        start_i = len(circles)
+        canvas = make_canvas(image.width, image.height, canvas_color)
+        command_queue.append(("set_canvas", canvas_color))
+        image.circles = circles
+        for circle in circles:
+            command_queue.append(("add_circle", circle))
+        last_se = calculate_se(image.image, apply_circles(circles, canvas))
+    else:
+        start_i = 0
+        time_start = time()
+        canvas, last_se, canvas_color = pick_best_canvas(image, command_queue)
+        print(f"0  | canvas picked | mse={(last_se/(image.width*image.height)):<15.4f} | time={(time()-time_start):<6.2f}")
 
-    time_start = time()
-    canvas, last_se = pick_best_canvas(image, command_queue)
-    print(f"-1  | canvas picked | mse={(last_se/(image.width*image.height)):<15.4f} | time={(time()-time_start):<6.2f}")
-
-    for i in range(s.max_circles):
+    for i in range(start_i, s.max_circles):
         time_start = time()
         while True:
             circles = get_generation_of_circles(image, s, command_queue)
@@ -181,7 +203,7 @@ def circlify_image(s: Settings):
                 command_queue.append(("pop_circles", 1))
                 circles = breed_generation_from_circle(image, s, circle, command_queue)
                 circle, se = find_best_circle(image, canvas, circles, command_queue)
-                sys.stdout.write("\revolving... {0}/{1}".format(j, s.generations_count))
+                sys.stdout.write("\revolving... {0}/{1}".format(j+1, s.generations_count))
                 sys.stdout.flush()
             sys.stdout.write("\r")
             sys.stdout.flush()
@@ -192,8 +214,8 @@ def circlify_image(s: Settings):
         last_se = se
         image.circles.append(circle)
         save_image(apply_circles(image.circles, canvas), s.output_path)
-        save_json(image.circles, s.json_output_path)
-        print(f"{i:<3} | circle picked | mse={(se/(image.width*image.height)):<15.4f} | time={(time()-time_start):<6.2f} | gain={gain}")
+        save_json(image.circles, canvas_color, s.json_output_path)
+        print(f"{i+1:<3} | circle picked | mse={(se/(image.width*image.height)):<15.4f} | time={(time()-time_start):<6.2f} | gain={gain}")
         if se/(image.width*image.height) <= s.target_mse:
             break
 
