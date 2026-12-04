@@ -18,7 +18,7 @@ class Settings:
     min_radius = 1
     max_radius = 100
 
-    max_circles = 500
+    max_circles = 2000
     circles_in_first_generation = 1000
     circles_in_generations = 250
     heat = 0.1
@@ -245,6 +245,7 @@ def circlify_process(s: Settings, image: ImageInfo, canvas_color, circles, comma
             break
 
     print(f"circlifying ends, time spent:{(time()-global_time_start):.2f}")
+    command_queue.put(("stop", None))
 
 def draw_alpha_circle(surface, color_rgba, center, radius):
     r = int(radius)
